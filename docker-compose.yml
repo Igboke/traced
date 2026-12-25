@@ -5,6 +5,27 @@ networks:
 
 services:
 
+  api:
+    build:
+      context: ./server
+    environment:
+      PORT: "8080"
+      WINDOW_MINUTES: ${WINDOW_MINUTES:-30}
+    ports:
+      - "8080:8080"
+    networks:
+      - traced
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8080/health"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+      start_period: 3s
+    restart: unless-stopped
+
   nginx:
     image: nginx:1.30.0-alpine3.23
     ports:
@@ -22,6 +43,9 @@ services:
       context: ./emitter
     env_file:
       - path: .env
+    depends_on:
+      api:
+        condition: service_healthy
     networks:
       - traced
     profiles:
