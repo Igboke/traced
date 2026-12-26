@@ -1,11 +1,12 @@
 # syntax=docker/dockerfile:1
 
 FROM golang:1.26-alpine AS build
+ARG VERSION=dev
 WORKDIR /src
-COPY go.mod ./
+COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/traced ./cmd/traced
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/traced ./cmd/traced
 
 FROM alpine:3.21
 RUN addgroup -S app && adduser -S -G app app

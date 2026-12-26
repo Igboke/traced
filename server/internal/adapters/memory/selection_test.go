@@ -87,7 +87,7 @@ func TestListBoundedSelectionMatchesFullSort(t *testing.T) {
 
 			// Repeat to sample Go's randomized map iteration order across shards.
 			for run := 0; run < 5; run++ {
-				got, total, err := store.List(context.Background(), tc.cutoff, tc.filter)
+				got, total, err := store.List(context.Background(), domain.DefaultProjectID, tc.cutoff, tc.filter)
 				if err != nil {
 					t.Fatalf("List: %v", err)
 				}

@@ -32,12 +32,16 @@ type TraceSummary struct {
 	DurationMs    int64
 	StartTime     int64
 	Status        string
+	// Incomplete is true for traces with no root span yet. v1 hides these; the v2 API can
+	// opt in via ListFilter.IncludeIncomplete.
+	Incomplete bool
 }
 
 // TraceDetail is the full span list for one trace.
 type TraceDetail struct {
-	TraceID string
-	Spans   []Span
+	TraceID    string
+	Spans      []Span
+	Incomplete bool
 }
 
 // ListFilter holds validated query options for listing traces.
@@ -45,6 +49,17 @@ type ListFilter struct {
 	Limit  int
 	After  *int64
 	Before *int64
+
+	// v2 filters (optional; zero values mean no restriction).
+	Service           string
+	Status            string
+	MinDurationMs     *int64
+	IncludeIncomplete bool
+
+	// Cursor pagination: results strictly after the item (CursorStart, CursorID) in the
+	// (start_time DESC, trace_id ASC) ordering. Both fields must be set together.
+	CursorStart *int64
+	CursorID    string
 }
 
 // IngestResult reports how many spans were stored and how many were stale.

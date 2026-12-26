@@ -53,8 +53,17 @@ func newHarness(t *testing.T, window time.Duration) *harness {
 	base := time.Unix(1_700_000_000, 0).UTC()
 	clock := &fakeClock{now: base}
 	store := memory.NewStore(4)
-	service := app.NewService(store, clock, window)
-	handler := httpapi.NewHandler(service, httpapi.WithLogger(discardLogger))
+	service := app.NewService(store, clock)
+	retention := int64(window / time.Second)
+	project := domain.Project{
+		ID:               domain.DefaultProjectID,
+		TenantID:         domain.DefaultTenantID,
+		Name:             "Default",
+		Slug:             "default",
+		RetentionSeconds: &retention,
+		Role:             domain.RoleOwner,
+	}
+	handler := httpapi.NewHandler(service, httpapi.WithLogger(discardLogger), httpapi.WithDefaultProject(project))
 	return &harness{handler: handler, store: store, clock: clock, service: service, base: base, window: window}
 }
 
@@ -675,8 +684,10 @@ func TestBodyLimit(t *testing.T) {
 	base := time.Unix(1_700_000_000, 0).UTC()
 	clock := &fakeClock{now: base}
 	store := memory.NewStore(2)
-	service := app.NewService(store, clock, time.Minute)
-	handler := httpapi.NewHandler(service, httpapi.WithLogger(discardLogger), httpapi.WithMaxBodyBytes(256))
+	service := app.NewService(store, clock)
+	retention := int64(time.Minute / time.Second)
+	project := domain.Project{ID: domain.DefaultProjectID, TenantID: domain.DefaultTenantID, Name: "Default", Slug: "default", RetentionSeconds: &retention, Role: domain.RoleOwner}
+	handler := httpapi.NewHandler(service, httpapi.WithLogger(discardLogger), httpapi.WithMaxBodyBytes(256), httpapi.WithDefaultProject(project))
 	h := &harness{handler: handler, store: store, clock: clock, service: service, base: base, window: time.Minute}
 
 	span := spanPayload(traceID(1), spanID(1), "", "checkout", "place_order", base.UnixNano(), base.Add(time.Second).UnixNano(), domain.StatusOK)
@@ -702,18 +713,18 @@ type errorService struct {
 	panicList bool
 }
 
-func (s errorService) Ingest(context.Context, []domain.Span) (domain.IngestResult, error) {
+func (s errorService) Ingest(context.Context, domain.Project, []domain.Span) (domain.IngestResult, error) {
 	return domain.IngestResult{}, s.ingestErr
 }
 
-func (s errorService) ListTraces(context.Context, domain.ListFilter) ([]domain.TraceSummary, int, error) {
+func (s errorService) ListTraces(context.Context, domain.Project, domain.ListFilter) ([]domain.TraceSummary, int, error) {
 	if s.panicList {
 		panic("boom")
 	}
 	return nil, 0, s.listErr
 }
 
-func (s errorService) GetTrace(context.Context, string) (domain.TraceDetail, error) {
+func (s errorService) GetTrace(context.Context, domain.Project, string, bool) (domain.TraceDetail, error) {
 	return domain.TraceDetail{}, s.getErr
 }
 

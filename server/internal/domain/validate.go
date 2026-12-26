@@ -16,12 +16,25 @@ const (
 	MaxTagValueLen  = 1024
 )
 
-var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+var (
+	uuidPattern       = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	otelTraceIDRegexp = regexp.MustCompile(`^[0-9a-f]{32}$`)
+	otelSpanIDRegexp  = regexp.MustCompile(`^[0-9a-f]{16}$`)
+)
 
-// NormalizeTraceID lowercases and validates a trace id.
+func isValidTraceID(id string) bool {
+	return uuidPattern.MatchString(id) || otelTraceIDRegexp.MatchString(id)
+}
+
+func isValidSpanID(id string) bool {
+	return uuidPattern.MatchString(id) || otelSpanIDRegexp.MatchString(id)
+}
+
+// NormalizeTraceID lowercases and validates a trace id. Both the v1 UUID format and the
+// OpenTelemetry 32-character lowercase hex format are accepted.
 func NormalizeTraceID(id string) (string, error) {
 	id = strings.ToLower(id)
-	if !uuidPattern.MatchString(id) {
+	if !isValidTraceID(id) {
 		return "", ErrInvalidTraceID
 	}
 	return id, nil
@@ -54,14 +67,14 @@ func NormalizeAndValidateSpan(span Span) (Span, error) {
 	span.SpanID = strings.ToLower(span.SpanID)
 	span.ParentSpanID = strings.ToLower(span.ParentSpanID)
 
-	if !uuidPattern.MatchString(span.TraceID) {
-		return Span{}, fmt.Errorf("trace_id must be a valid UUID")
+	if !isValidTraceID(span.TraceID) {
+		return Span{}, fmt.Errorf("trace_id must be a valid UUID or 32-character hex string")
 	}
-	if !uuidPattern.MatchString(span.SpanID) {
-		return Span{}, fmt.Errorf("span_id must be a valid UUID")
+	if !isValidSpanID(span.SpanID) {
+		return Span{}, fmt.Errorf("span_id must be a valid UUID or 16-character hex string")
 	}
-	if span.ParentSpanID != "" && !uuidPattern.MatchString(span.ParentSpanID) {
-		return Span{}, fmt.Errorf("parent_span_id must be a valid UUID")
+	if span.ParentSpanID != "" && !isValidSpanID(span.ParentSpanID) {
+		return Span{}, fmt.Errorf("parent_span_id must be a valid UUID or 16-character hex string")
 	}
 	if utf8.RuneCountInString(span.Service) > MaxStringLength {
 		return Span{}, fmt.Errorf("service must be at most %d characters", MaxStringLength)
@@ -110,6 +123,23 @@ func ValidateListFilter(filter ListFilter) error {
 	}
 	if filter.After != nil && filter.Before != nil && *filter.After >= *filter.Before {
 		return NewValidationError("after must be less than before")
+	}
+	if utf8.RuneCountInString(filter.Service) > MaxStringLength {
+		return NewValidationError(fmt.Sprintf("service must be at most %d characters", MaxStringLength))
+	}
+	if filter.Status != "" && filter.Status != StatusOK && filter.Status != StatusError {
+		return NewValidationError(fmt.Sprintf("status must be %q or %q", StatusOK, StatusError))
+	}
+	if filter.MinDurationMs != nil && *filter.MinDurationMs < 0 {
+		return NewValidationError("min_duration_ms must be greater than or equal to 0")
+	}
+	if (filter.CursorStart == nil) != (filter.CursorID == "") {
+		return NewValidationError("cursor is malformed")
+	}
+	if filter.CursorStart != nil {
+		if _, err := NormalizeTraceID(filter.CursorID); err != nil {
+			return NewValidationError("cursor is malformed")
+		}
 	}
 	return nil
 }

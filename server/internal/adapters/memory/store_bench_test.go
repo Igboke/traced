@@ -21,7 +21,7 @@ func benchPopulate(b *testing.B, store *Store, traces int) {
 		if len(batch) == 0 {
 			return
 		}
-		if err := store.Upsert(context.Background(), batch); err != nil {
+		if err := store.Upsert(context.Background(), domain.DefaultProjectID, batch); err != nil {
 			b.Fatalf("Upsert: %v", err)
 		}
 		batch = batch[:0]
@@ -64,7 +64,7 @@ func BenchmarkUpsertExistingTraceChild(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		if err := store.Upsert(ctx, replacements[i%len(replacements):i%len(replacements)+1]); err != nil {
+		if err := store.Upsert(ctx, domain.DefaultProjectID, replacements[i%len(replacements):i%len(replacements)+1]); err != nil {
 			b.Fatalf("Upsert: %v", err)
 		}
 	}
@@ -83,7 +83,7 @@ func BenchmarkList(b *testing.B) {
 				b.ReportAllocs()
 				b.ResetTimer()
 				for i := 0; i < b.N; i++ {
-					if _, _, err := store.List(ctx, 0, filter); err != nil {
+					if _, _, err := store.List(ctx, domain.DefaultProjectID, 0, filter); err != nil {
 						b.Fatalf("List: %v", err)
 					}
 				}
@@ -103,7 +103,7 @@ func BenchmarkGet(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				if _, found, err := store.Get(ctx, traceID, 0); err != nil || !found {
+				if _, found, err := store.Get(ctx, domain.DefaultProjectID, traceID, 0, false); err != nil || !found {
 					b.Fatalf("Get: found=%v err=%v", found, err)
 				}
 			}
@@ -122,7 +122,7 @@ func BenchmarkEvictNoExpired(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				if removed, err := store.Evict(ctx, 0); err != nil || removed != 0 {
+				if removed, err := store.Evict(ctx, domain.DefaultProjectID, 0); err != nil || removed != 0 {
 					b.Fatalf("Evict: removed=%d err=%v", removed, err)
 				}
 			}

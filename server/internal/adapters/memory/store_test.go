@@ -39,14 +39,14 @@ func testSpan(traceID, spanID, parentID, service, operation string, startMs, end
 
 func mustUpsert(t *testing.T, store *Store, spans ...domain.Span) {
 	t.Helper()
-	if err := store.Upsert(context.Background(), spans); err != nil {
+	if err := store.Upsert(context.Background(), domain.DefaultProjectID, spans); err != nil {
 		t.Fatalf("Upsert: %v", err)
 	}
 }
 
 func mustList(t *testing.T, store *Store, cutoff int64, filter domain.ListFilter) ([]domain.TraceSummary, int) {
 	t.Helper()
-	traces, total, err := store.List(context.Background(), cutoff, filter)
+	traces, total, err := store.List(context.Background(), domain.DefaultProjectID, cutoff, filter)
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -68,7 +68,7 @@ func TestOutOfOrderAssembly(t *testing.T) {
 	if total != 0 || len(traces) != 0 {
 		t.Fatalf("rootless trace must be hidden: total=%d traces=%+v", total, traces)
 	}
-	if _, found, err := store.Get(context.Background(), traceID, 0); err != nil || found {
+	if _, found, err := store.Get(context.Background(), domain.DefaultProjectID, traceID, 0, false); err != nil || found {
 		t.Fatalf("rootless detail: found=%v err=%v; want false,nil", found, err)
 	}
 
@@ -93,7 +93,7 @@ func TestOutOfOrderAssembly(t *testing.T) {
 		t.Fatalf("summary mismatch:\n got %+v\nwant %+v", got, want)
 	}
 
-	detail, found, err := store.Get(context.Background(), traceID, 0)
+	detail, found, err := store.Get(context.Background(), domain.DefaultProjectID, traceID, 0, false)
 	if err != nil || !found {
 		t.Fatalf("Get: found=%v err=%v", found, err)
 	}
@@ -203,7 +203,7 @@ func TestCanonicalRootAndDeterministicDetailTieBreak(t *testing.T) {
 	}
 
 	// Detail ordering: start ascending, then span id ascending.
-	detail, found, err := store.Get(context.Background(), traceID, 0)
+	detail, found, err := store.Get(context.Background(), domain.DefaultProjectID, traceID, 0, false)
 	if err != nil || !found {
 		t.Fatalf("Get: found=%v err=%v", found, err)
 	}
@@ -272,19 +272,19 @@ func TestListFilteringOrderingLimitAndTotal(t *testing.T) {
 	}
 
 	// Detail cutoff boundary.
-	if _, found, _ := store.Get(context.Background(), testTraceID(1), ms(100)); !found {
+	if _, found, _ := store.Get(context.Background(), domain.DefaultProjectID, testTraceID(1), ms(100), false); !found {
 		t.Fatal("detail at exact cutoff should be found")
 	}
-	if _, found, _ := store.Get(context.Background(), testTraceID(1), ms(100)+1); found {
+	if _, found, _ := store.Get(context.Background(), domain.DefaultProjectID, testTraceID(1), ms(100)+1, false); found {
 		t.Fatal("detail after cutoff should not be found")
 	}
 
 	// Store also enforces filter validation.
-	if _, _, err := store.List(context.Background(), 0, domain.ListFilter{Limit: 0}); err == nil {
+	if _, _, err := store.List(context.Background(), domain.DefaultProjectID, 0, domain.ListFilter{Limit: 0}); err == nil {
 		t.Fatal("invalid limit should be rejected")
 	}
 	afterLater := ms(300)
-	if _, _, err := store.List(context.Background(), 0, domain.ListFilter{Limit: 20, After: &afterLater, Before: &after}); err == nil {
+	if _, _, err := store.List(context.Background(), domain.DefaultProjectID, 0, domain.ListFilter{Limit: 20, After: &afterLater, Before: &after}); err == nil {
 		t.Fatal("after >= before should be rejected")
 	}
 }
@@ -296,13 +296,13 @@ func TestOrphanRetentionAndExpiry(t *testing.T) {
 	traceA := testTraceID(1)
 	orphanA := testSpan(traceA, testSpanID(2), testSpanID(1), "inventory", "reserve_stock", 100, 110, domain.StatusOK)
 	mustUpsert(t, store, orphanA)
-	removed, err := store.Evict(context.Background(), ms(100))
+	removed, err := store.Evict(context.Background(), domain.DefaultProjectID, ms(100))
 	if err != nil || removed != 0 {
 		t.Fatalf("Evict at orphan boundary: removed=%d err=%v; want 0,nil", removed, err)
 	}
 	rootA := testSpan(traceA, testSpanID(1), "", "checkout", "place_order", 100, 120, domain.StatusOK)
 	mustUpsert(t, store, rootA)
-	detail, found, err := store.Get(context.Background(), traceA, ms(100))
+	detail, found, err := store.Get(context.Background(), domain.DefaultProjectID, traceA, ms(100), false)
 	if err != nil || !found || len(detail.Spans) != 2 {
 		t.Fatalf("late root should attach to retained orphan: found=%v err=%v detail=%+v", found, err, detail)
 	}
@@ -311,14 +311,14 @@ func TestOrphanRetentionAndExpiry(t *testing.T) {
 	traceB := testTraceID(2)
 	orphanB := testSpan(traceB, testSpanID(12), testSpanID(11), "inventory", "reserve_stock", 100, 110, domain.StatusOK)
 	mustUpsert(t, store, orphanB)
-	removed, err = store.Evict(context.Background(), ms(100)+1)
+	removed, err = store.Evict(context.Background(), domain.DefaultProjectID, ms(100)+1)
 	if err != nil || removed != 2 {
 		// Both traceA's root (100ms) and orphanB (latest child 100ms) are now strictly expired.
 		t.Fatalf("Evict expired data: removed=%d err=%v; want 2,nil", removed, err)
 	}
 	rootB := testSpan(traceB, testSpanID(11), "", "checkout", "place_order", 200, 220, domain.StatusOK)
 	mustUpsert(t, store, rootB)
-	detail, found, err = store.Get(context.Background(), traceB, 0)
+	detail, found, err = store.Get(context.Background(), domain.DefaultProjectID, traceB, 0, false)
 	if err != nil || !found || len(detail.Spans) != 1 {
 		t.Fatalf("root after orphan eviction: found=%v err=%v spans=%+v", found, err, detail.Spans)
 	}
@@ -336,22 +336,22 @@ func TestRootedExpiryBoundaryAndStaleHeapEntries(t *testing.T) {
 	mustUpsert(t, store, root)
 
 	// Pop the stale 100ms entry: the trace's current anchor is 200ms, so it must survive.
-	removed, err := store.Evict(context.Background(), ms(150))
+	removed, err := store.Evict(context.Background(), domain.DefaultProjectID, ms(150))
 	if err != nil || removed != 0 {
 		t.Fatalf("Evict(150ms): removed=%d err=%v; want 0,nil", removed, err)
 	}
-	detail, found, _ := store.Get(context.Background(), traceID, ms(150))
+	detail, found, _ := store.Get(context.Background(), domain.DefaultProjectID, traceID, ms(150), false)
 	if !found || len(detail.Spans) != 2 {
 		t.Fatalf("live trace was deleted by stale heap entry: found=%v detail=%+v", found, detail)
 	}
 
 	// Exactly at root start (the anchor) the trace is still in the window and not evicted.
-	removed, err = store.Evict(context.Background(), ms(200))
+	removed, err = store.Evict(context.Background(), domain.DefaultProjectID, ms(200))
 	if err != nil || removed != 0 {
 		t.Fatalf("Evict(200ms): removed=%d err=%v; want 0,nil", removed, err)
 	}
 	// One nanosecond past the anchor removes it.
-	removed, err = store.Evict(context.Background(), ms(200)+1)
+	removed, err = store.Evict(context.Background(), domain.DefaultProjectID, ms(200)+1)
 	if err != nil || removed != 1 {
 		t.Fatalf("Evict(200ms+1ns): removed=%d err=%v; want 1,nil", removed, err)
 	}
@@ -359,7 +359,7 @@ func TestRootedExpiryBoundaryAndStaleHeapEntries(t *testing.T) {
 	if total != 0 || len(traces) != 0 {
 		t.Fatalf("trace still listed after eviction: %+v", traces)
 	}
-	if _, found, _ := store.Get(context.Background(), traceID, 0); found {
+	if _, found, _ := store.Get(context.Background(), domain.DefaultProjectID, traceID, 0, false); found {
 		t.Fatal("trace still found after eviction")
 	}
 }
@@ -370,16 +370,16 @@ func TestContextCancellation(t *testing.T) {
 	cancel()
 
 	span := testSpan(testTraceID(1), testSpanID(1), "", "svc", "op", 100, 200, domain.StatusOK)
-	if err := store.Upsert(ctx, []domain.Span{span}); !errors.Is(err, context.Canceled) {
+	if err := store.Upsert(ctx, domain.DefaultProjectID, []domain.Span{span}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Upsert error = %v; want context.Canceled", err)
 	}
-	if _, _, err := store.List(ctx, 0, domain.ListFilter{Limit: 20}); !errors.Is(err, context.Canceled) {
+	if _, _, err := store.List(ctx, domain.DefaultProjectID, 0, domain.ListFilter{Limit: 20}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("List error = %v; want context.Canceled", err)
 	}
-	if _, _, err := store.Get(ctx, span.TraceID, 0); !errors.Is(err, context.Canceled) {
+	if _, _, err := store.Get(ctx, domain.DefaultProjectID, span.TraceID, 0, false); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Get error = %v; want context.Canceled", err)
 	}
-	if _, err := store.Evict(ctx, 0); !errors.Is(err, context.Canceled) {
+	if _, err := store.Evict(ctx, domain.DefaultProjectID, 0); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Evict error = %v; want context.Canceled", err)
 	}
 }
@@ -399,7 +399,7 @@ func TestConcurrentWritesReadsAndEviction(t *testing.T) {
 		rootIDs[i] = testSpanID(100_000 + i)
 		roots[i] = testSpan(testTraceID(i+1), rootIDs[i], "", "checkout", "place_order", 1000, 2000, domain.StatusOK)
 	}
-	if err := store.Upsert(ctx, roots); err != nil {
+	if err := store.Upsert(ctx, domain.DefaultProjectID, roots); err != nil {
 		t.Fatalf("seed roots: %v", err)
 	}
 
@@ -438,7 +438,7 @@ func TestConcurrentWritesReadsAndEviction(t *testing.T) {
 				}
 				iterations++
 
-				summaries, total, err := store.List(ctx, 0, domain.ListFilter{Limit: 1000})
+				summaries, total, err := store.List(ctx, domain.DefaultProjectID, 0, domain.ListFilter{Limit: 1000})
 				if err != nil {
 					errCh <- fmt.Errorf("list: %w", err)
 					return
@@ -462,7 +462,7 @@ func TestConcurrentWritesReadsAndEviction(t *testing.T) {
 				}
 
 				traceID := testTraceID(1 + (reader+iterations)%traceCount)
-				detail, found, err := store.Get(ctx, traceID, 0)
+				detail, found, err := store.Get(ctx, domain.DefaultProjectID, traceID, 0, false)
 				if err != nil {
 					errCh <- fmt.Errorf("get: %w", err)
 					return
@@ -495,7 +495,7 @@ func TestConcurrentWritesReadsAndEviction(t *testing.T) {
 				return
 			default:
 			}
-			if removed, err := store.Evict(ctx, 0); err != nil {
+			if removed, err := store.Evict(ctx, domain.DefaultProjectID, 0); err != nil {
 				errCh <- fmt.Errorf("evict: %w", err)
 				return
 			} else if removed != 0 {
@@ -513,7 +513,7 @@ func TestConcurrentWritesReadsAndEviction(t *testing.T) {
 			defer writers.Done()
 			for i := 0; i < childrenPerWorker; i++ {
 				seq := worker*childrenPerWorker + i
-				if err := store.Upsert(ctx, []domain.Span{children[seq]}); err != nil {
+				if err := store.Upsert(ctx, domain.DefaultProjectID, []domain.Span{children[seq]}); err != nil {
 					errCh <- fmt.Errorf("upsert child: %w", err)
 					return
 				}
@@ -522,7 +522,7 @@ func TestConcurrentWritesReadsAndEviction(t *testing.T) {
 			// Idempotent duplicate upserts must not change counts or anchors.
 			for k := 0; k < 10; k++ {
 				seq := worker*childrenPerWorker + k
-				if err := store.Upsert(ctx, []domain.Span{roots[worker], children[seq]}); err != nil {
+				if err := store.Upsert(ctx, domain.DefaultProjectID, []domain.Span{roots[worker], children[seq]}); err != nil {
 					errCh <- fmt.Errorf("duplicate upsert: %w", err)
 					return
 				}
@@ -539,7 +539,7 @@ func TestConcurrentWritesReadsAndEviction(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	summaries, total, err := store.List(ctx, 0, domain.ListFilter{Limit: 1000})
+	summaries, total, err := store.List(ctx, domain.DefaultProjectID, 0, domain.ListFilter{Limit: 1000})
 	if err != nil || total != traceCount || len(summaries) != traceCount {
 		t.Fatalf("final list: total=%d len=%d err=%v", total, len(summaries), err)
 	}
@@ -556,7 +556,7 @@ func TestConcurrentWritesReadsAndEviction(t *testing.T) {
 		if summary.Status != wantStatus {
 			t.Fatalf("trace %s status=%q; want %q", summary.TraceID, summary.Status, wantStatus)
 		}
-		detail, found, err := store.Get(ctx, summary.TraceID, 0)
+		detail, found, err := store.Get(ctx, domain.DefaultProjectID, summary.TraceID, 0, false)
 		if err != nil || !found || len(detail.Spans) != expectedCount[summary.TraceID] {
 			t.Fatalf("detail %s: found=%v spans=%d err=%v; want %d", summary.TraceID, found, len(detail.Spans), err, expectedCount[summary.TraceID])
 		}
@@ -566,15 +566,15 @@ func TestConcurrentWritesReadsAndEviction(t *testing.T) {
 	}
 
 	// All traces expire together once the cutoff moves past their root start.
-	removed, err := store.Evict(ctx, ms(1000))
+	removed, err := store.Evict(ctx, domain.DefaultProjectID, ms(1000))
 	if err != nil || removed != 0 {
 		t.Fatalf("evict at boundary: removed=%d err=%v; want 0,nil", removed, err)
 	}
-	removed, err = store.Evict(ctx, ms(1000)+1)
+	removed, err = store.Evict(ctx, domain.DefaultProjectID, ms(1000)+1)
 	if err != nil || removed != traceCount {
 		t.Fatalf("evict after boundary: removed=%d err=%v; want %d,nil", removed, err, traceCount)
 	}
-	_, total, _ = store.List(ctx, 0, domain.ListFilter{Limit: 20})
+	_, total, _ = store.List(ctx, domain.DefaultProjectID, 0, domain.ListFilter{Limit: 20})
 	if total != 0 {
 		t.Fatalf("total after final eviction = %d; want 0", total)
 	}
