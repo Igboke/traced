@@ -1,0 +1,107 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    name: Go tests (PostgreSQL, race)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: traced
+          POSTGRES_PASSWORD: traced
+          POSTGRES_DB: traced
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U traced -d traced"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache-dependency-path: server/go.sum
+
+      - name: Vet
+        working-directory: server
+        run: go vet ./...
+
+      - name: Test (race + PostgreSQL integration)
+        working-directory: server
+        env:
+          TRACED_TEST_DATABASE_URL: postgres://traced:traced@localhost:5432/traced?sslmode=disable
+        run: go test -race -count=1 ./...
+
+  python:
+    name: Python SDK tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run SDK tests
+        working-directory: sdk/python
+        run: python3 -m unittest discover -s tests -v
+
+  console:
+    name: Console syntax + Compose config
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Check console JavaScript syntax
+        run: |
+          for f in web/js/*.js web/js/views/*.js; do
+            node --input-type=module --check < "$f"
+          done
+
+      - name: Validate Compose configuration
+        run: |
+          cp .env.example .env
+          docker compose config --quiet
+
+  image:
+    name: API image build (no push)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build API image
+        uses: docker/build-push-action@v6
+        with:
+          context: server
+          platforms: linux/amd64
+          push: false
+          build-args: |
+            VERSION=ci

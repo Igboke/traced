@@ -34,11 +34,15 @@ jobs:
           go-version: "1.26"
           cache-dependency-path: server/go.sum
 
+      - name: Vet
+        working-directory: server
+        run: go vet ./...
+
       - name: Run Go tests (including PostgreSQL integration)
         working-directory: server
         env:
           TRACED_TEST_DATABASE_URL: postgres://traced:traced@localhost:5432/traced?sslmode=disable
-        run: go test ./...
+        run: go test -race -count=1 ./...
 
       - uses: actions/setup-python@v5
         with:
