@@ -555,6 +555,11 @@ Full CLI and role details are in [docs/api.md](docs/api.md#cli-administration).
 
 ## Development and tests
 
+Every push to `main` and every pull request runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml):
+`go vet` and race tests with PostgreSQL integration, Python SDK tests, console JavaScript syntax
+checks, Compose config validation, and an API image build without pushing. Run the same checks
+locally:
+
 ```bash
 make test              # go test ./...
 make test-race         # go test -race ./...
@@ -596,13 +601,35 @@ testing details.
 
 ## Docker image and releases
 
-Version tags (`v*`) trigger the GitHub Actions workflow to test Go (including PostgreSQL
-integration), test the Python SDK, and publish the API/CLI image to GitHub Container Registry for
-`linux/amd64` and `linux/arm64`:
+CI never publishes an image. Publishing is a separate, tag-only workflow
+([`.github/workflows/release.yml`](.github/workflows/release.yml)): pushing a `v*` tag re-runs the
+Go (including PostgreSQL integration) and Python tests, then publishes the API/CLI image to GitHub
+Container Registry for `linux/amd64` and `linux/arm64`:
 
 ```text
 ghcr.io/igboke/traced:<version>    # e.g. v2.0.0, v2.0, 2.0.0, latest
 ```
+
+### Cutting a release
+
+Do this only when you are ready to publish an image:
+
+```bash
+# 1. Merge everything to main and wait for CI to pass.
+git checkout main
+git pull --ff-only
+
+# 2. Create an annotated semantic-version tag and push the commit + tag.
+git tag -a v2.0.0 -m "Traced v2.0.0"
+git push origin main
+git push origin v2.0.0
+```
+
+Pushing the tag triggers the release workflow; do not push the tag if you are not ready to
+publish to GHCR. Use pre-release tags such as `v2.1.0-rc.1` when testing the pipeline; `latest` is
+only updated for stable tags. There is intentionally no deploy/CD workflow — deploying the image
+to a server is a manual step using Compose and the guidance in
+[Self-hosting](docs/self-hosting.md).
 
 The server [`Dockerfile`](server/Dockerfile) takes a `VERSION` build arg stamped into the binary
 and runs as a non-root user. To deploy from a published image, point the `api` service in your

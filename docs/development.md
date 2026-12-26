@@ -104,6 +104,19 @@ and run against the memory adapter with a fake clock; they cover v1 compatibilit
 project isolation, OTLP JSON/protobuf/gzip/all-or-nothing validation, v2 filters/cursor,
 readiness, metrics, and management endpoints.
 
+## Continuous integration and releases
+
+- [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs on pushes to `main` and pull
+  requests (and can be run manually): `go vet`, Go race tests with a PostgreSQL service
+  (`TRACED_TEST_DATABASE_URL`), Python SDK tests, console JavaScript syntax checks, Compose
+  config validation, and an API image build with `push: false`.
+- [`.github/workflows/release.yml`](../.github/workflows/release.yml) is tag-only (`v*`). It
+  re-runs the Go + PostgreSQL and Python tests, then publishes the multi-arch API/CLI image to
+  GHCR. Tagging is the explicit publish action; do not push a `v*` tag until you want an image
+  published.
+- There is no deployment/CD workflow. Production rollout is manual via Compose on your host; see
+  [Self-hosting](self-hosting.md) and the README's “Cutting a release” steps.
+
 ## Console conventions
 
 `web/` is vanilla ES modules with no bundler. Views live in `web/js/views/` and export a
