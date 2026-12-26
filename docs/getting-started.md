@@ -100,7 +100,6 @@ Edit `.env` (or copy overrides from `.env.example`) to set:
 
 ```dotenv
 AUTH_ENABLED=true
-POSTGRES_PASSWORD=change-me
 BOOTSTRAP_EMAIL=admin@example.com
 BOOTSTRAP_PASSWORD=change-me-now
 BOOTSTRAP_NAME=Admin
@@ -108,8 +107,16 @@ BOOTSTRAP_NAME=Admin
 
 `AUTH_ENABLED=true` also requires `DATABASE_URL` or a Postgres connection supplied by
 Compose. Compose builds `DATABASE_URL` from `POSTGRES_USER`, `POSTGRES_PASSWORD`, and
-`POSTGRES_DB`; if you change the password in `POSTGRES_PASSWORD`, that is enough inside
-Compose. Restart:
+`POSTGRES_DB`. For a production/fresh install, set a strong `POSTGRES_PASSWORD` before the
+first start. If you already started the quickstart stack, the volume was initialised with the
+original password (`traced`): keep it for local use, recreate the volume with
+`docker compose down -v`, or update the role first (then set `POSTGRES_PASSWORD` in `.env`):
+
+```bash
+docker compose exec db psql -U traced -d traced -c "ALTER ROLE traced WITH PASSWORD 'change-me';"
+```
+
+Then edit `.env` and recreate the API so it reads the new environment:
 
 ```bash
 docker compose up -d --build
