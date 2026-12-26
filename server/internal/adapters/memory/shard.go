@@ -84,12 +84,22 @@ func recomputeDerived(rec *traceRecord) {
 	rec.hasRelevant = true
 }
 
-func summaryFor(rec *traceRecord) domain.TraceSummary {
-	root := rec.spans[rec.rootSpanID]
+func summaryFor(rec *traceRecord, traceID string) domain.TraceSummary {
 	status := domain.StatusOK
 	if rec.errorCount > 0 {
 		status = domain.StatusError
 	}
+	if rec.rootSpanID == "" {
+		return domain.TraceSummary{
+			TraceID:    traceID,
+			SpanCount:  len(rec.spans),
+			DurationMs: 0,
+			StartTime:  rec.relevantStart,
+			Status:     status,
+			Incomplete: true,
+		}
+	}
+	root := rec.spans[rec.rootSpanID]
 	return domain.TraceSummary{
 		TraceID:       root.TraceID,
 		RootService:   root.Service,

@@ -9,29 +9,29 @@ import (
 	"traced/internal/ports"
 )
 
-// Service owns the rolling-window policy and coordinates use cases.
+// Service owns retention filtering and coordinates trace use cases. Retention is a project
+// policy: projects with RetentionSeconds == nil keep traces forever.
 type Service struct {
-	repo   ports.TraceRepository
-	clock  ports.Clock
-	window time.Duration
+	repo  ports.TraceRepository
+	clock ports.Clock
 }
 
 // NewService wires the application service through its ports.
-func NewService(repo ports.TraceRepository, clock ports.Clock, window time.Duration) *Service {
-	return &Service{repo: repo, clock: clock, window: window}
+func NewService(repo ports.TraceRepository, clock ports.Clock) *Service {
+	return &Service{repo: repo, clock: clock}
 }
 
-// Cutoff returns the oldest event time still inside the rolling window.
-func (s *Service) Cutoff() int64 {
-	return s.clock.Now().UnixNano() - int64(s.window)
+// Cutoff returns the oldest event time still retained for project.
+func (s *Service) Cutoff(project domain.Project) int64 {
+	return domain.Cutoff(s.clock.Now().UnixNano(), project.RetentionSeconds)
 }
 
 // Ingest drops stale spans and stores fresh ones. Spans are expected to be validated.
-func (s *Service) Ingest(ctx context.Context, spans []domain.Span) (domain.IngestResult, error) {
-	cutoff := s.Cutoff()
+func (s *Service) Ingest(ctx context.Context, project domain.Project, spans []domain.Span) (domain.IngestResult, error) {
+	cutoff := s.Cutoff(project)
 	fresh := make([]domain.Span, 0, len(spans))
 	for _, span := range spans {
-		if span.StartTime >= cutoff {
+		if cutoff == domain.NoCutoff || span.StartTime >= cutoff {
 			fresh = append(fresh, span)
 		}
 	}
@@ -39,18 +39,18 @@ func (s *Service) Ingest(ctx context.Context, spans []domain.Span) (domain.Inges
 	if len(fresh) == 0 {
 		return result, nil
 	}
-	if err := s.repo.Upsert(ctx, fresh); err != nil {
+	if err := s.repo.Upsert(ctx, project.ID, fresh); err != nil {
 		return domain.IngestResult{}, fmt.Errorf("store spans: %w", err)
 	}
 	return result, nil
 }
 
-// ListTraces returns in-window trace summaries matching the validated filter.
-func (s *Service) ListTraces(ctx context.Context, filter domain.ListFilter) ([]domain.TraceSummary, int, error) {
+// ListTraces returns retained trace summaries matching the validated filter.
+func (s *Service) ListTraces(ctx context.Context, project domain.Project, filter domain.ListFilter) ([]domain.TraceSummary, int, error) {
 	if err := domain.ValidateListFilter(filter); err != nil {
 		return nil, 0, err
 	}
-	traces, total, err := s.repo.List(ctx, s.Cutoff(), filter)
+	traces, total, err := s.repo.List(ctx, project.ID, s.Cutoff(project), filter)
 	if err != nil {
 		return nil, 0, fmt.Errorf("list traces: %w", err)
 	}
@@ -60,13 +60,14 @@ func (s *Service) ListTraces(ctx context.Context, filter domain.ListFilter) ([]d
 	return traces, total, nil
 }
 
-// GetTrace returns the full detail for one in-window, rooted trace.
-func (s *Service) GetTrace(ctx context.Context, traceID string) (domain.TraceDetail, error) {
+// GetTrace returns the span detail for one retained trace. includeIncomplete allows
+// rootless traces to be returned (v2 API); v1 callers pass false.
+func (s *Service) GetTrace(ctx context.Context, project domain.Project, traceID string, includeIncomplete bool) (domain.TraceDetail, error) {
 	normalized, err := domain.NormalizeTraceID(traceID)
 	if err != nil {
 		return domain.TraceDetail{}, err
 	}
-	detail, found, err := s.repo.Get(ctx, normalized, s.Cutoff())
+	detail, found, err := s.repo.Get(ctx, project.ID, normalized, s.Cutoff(project), includeIncomplete)
 	if err != nil {
 		return domain.TraceDetail{}, fmt.Errorf("get trace: %w", err)
 	}
@@ -76,11 +77,16 @@ func (s *Service) GetTrace(ctx context.Context, traceID string) (domain.TraceDet
 	return detail, nil
 }
 
-// EvictExpired removes traces whose anchor has fallen before the current cutoff.
-func (s *Service) EvictExpired(ctx context.Context) (int, error) {
-	removed, err := s.repo.Evict(ctx, s.Cutoff())
+// EvictExpired removes traces of one project whose anchor has fallen before its cutoff.
+func (s *Service) EvictExpired(ctx context.Context, project domain.Project) (int, error) {
+	removed, err := s.repo.Evict(ctx, project.ID, s.Cutoff(project))
 	if err != nil {
 		return 0, fmt.Errorf("evict expired traces: %w", err)
 	}
 	return removed, nil
+}
+
+// Now returns the current time from the injected clock (used by workers).
+func (s *Service) Now() time.Time {
+	return s.clock.Now()
 }

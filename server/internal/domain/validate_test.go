@@ -114,10 +114,29 @@ func TestNormalizeTraceID(t *testing.T) {
 	if err != nil || got != validTraceID {
 		t.Fatalf("got %q, %v; want %q, nil", got, err, validTraceID)
 	}
-	for _, bad := range []string{"", "abc", "550e8400e29b41d4a716446655440000", "550e8400-e29b-41d4-a716-44665544000z"} {
+	for _, bad := range []string{"", "abc", "550e8400e29b41d4a71644665544000", "550e8400-e29b-41d4-a716-44665544000z"} {
 		if _, err := NormalizeTraceID(bad); err != ErrInvalidTraceID {
 			t.Errorf("NormalizeTraceID(%q) error = %v; want ErrInvalidTraceID", bad, err)
 		}
+	}
+	otel := "4BF92F3577B34DA6A3CE929D0E0E4736"
+	got, err = NormalizeTraceID(otel)
+	if err != nil || got != strings.ToLower(otel) {
+		t.Fatalf("OTel trace id: got %q, %v", got, err)
+	}
+}
+
+func TestNormalizeOTelIDs(t *testing.T) {
+	input := validSpan()
+	input.TraceID = "4BF92F3577B34DA6A3CE929D0E0E4736"
+	input.SpanID = "00F067AA0BA902B7"
+	input.ParentSpanID = "A1B2C3D4E5F60718"
+	got, err := NormalizeAndValidateSpan(input)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got.TraceID != "4bf92f3577b34da6a3ce929d0e0e4736" || got.SpanID != "00f067aa0ba902b7" || got.ParentSpanID != "a1b2c3d4e5f60718" {
+		t.Fatalf("OTel ids not normalized: %+v", got)
 	}
 }
 
